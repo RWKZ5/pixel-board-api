@@ -1,11 +1,9 @@
+import sys
 from io import BytesIO
-import requests
 from PIL import Image
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
 from rembg import new_session, remove
+import requests
 
-app = FastAPI()
 session = new_session("isnet-anime")
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 MAX_SIDE = 1024
@@ -21,28 +19,22 @@ def _fit_max_side(img: Image.Image, max_side: int = MAX_SIDE) -> Image.Image:
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def remove_bg_bytes(raw_bytes: bytes) -> Image.Image:
-    img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
+def process_to_png(source: str, out_path: str) -> None:
+    if source.startswith("http://") or source.startswith("https://"):
+        r = requests.get(source, headers=HEADERS, timeout=15)
+        r.raise_for_status()
+        raw = r.content
+    else:
+        with open(source, "rb") as f:
+            raw = f.read()
+
+    img = Image.open(BytesIO(raw)).convert("RGBA")
     img = _fit_max_side(img)
-    out = remove(img, session=session)
-    return out.convert("RGBA")
+    out = remove(img, session=session).convert("RGBA")
+    out.save(out_path, format="PNG")
 
 
-def remove_bg_url(url: str, timeout: int = 15) -> Image.Image:
-    r = requests.get(url, headers=HEADERS, timeout=timeout)
-    r.raise_for_status()
-    return remove_bg_bytes(r.content)
-
-
-@app.get("/remove")
-def remove_bg(url: str):
-    try:
-        out = remove_bg_url(url)
-    except requests.RequestException:
-        raise HTTPException(status_code=400, detail="الرابط غير صالح")
-    except Exception:
-        raise HTTPException(status_code=500, detail="تعذر إزالة الخلفية من الصورة")
-
-    buf = BytesIO()
-    out.save(buf, format="PNG")
-    return Response(content=buf.getvalue(), media_type="image/png")
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit(1)
+    process_to_png(sys.argv[1], sys.argv[2])
