@@ -8,6 +8,15 @@ const PORT = process.env.PORT || 3000;
 const COLS = 66;
 const ROWS = 42;
 const MAX_SIDE = 1024;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+
+class ApiError extends Error {
+  constructor(message, statusCode = 500) {
+    super(message);
+    this.name = "ApiError";
+    this.statusCode = statusCode;
+  }
+}
 
 function isWhiteBackground(data, offset) {
   const r = data[offset];
@@ -20,7 +29,7 @@ function isWhiteBackground(data, offset) {
   const min = Math.min(r, g, b);
   const max = Math.max(r, g, b);
 
-  return min >= 235 && (max - min) <= 22;
+  return min >= 235 && max - min <= 22;
 }
 
 async function processBackground(inputBuffer, mode) {
@@ -118,24 +127,66 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
       signal: controller.signal,
       redirect: "follow",
       headers: {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
-        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-        "Referer": "https://nekos.best/",
-        "Origin": "https://nekos.best"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "image/png,image/jpeg,image/webp,image/*,*/*;q=0.8",
+        "Referer": "https://nekos.best/"
       }
     });
 
+    const contentType = response.headers.get("content-type") || "unknown";
+
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      let body = "";
+
+      try {
+        body = (await response.text()).slice(0, 300);
+      } catch (_) {}
+
+      throw new ApiError(
+        `Image source rejected request: HTTP ${response.status}. Content-Type: ${contentType}. Response: ${body}`,
+        502
+      );
     }
 
-    const contentType = response.headers.get("content-type") || "";
-
-    if (!contentType.startsWith("image/")) {
-      throw new Error(`Not an image: ${contentType}`);
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      throw new ApiError(
+        `Source did not return an image. Content-Type: ${contentType}`,
+        502
+      );
     }
 
-    return Buffer.from(await response.arrayBuffer());
+    const declaredSize = Number(response.headers.get("content-length") || 0);
+
+    if (declaredSize > MAX_IMAGE_BYTES) {
+      throw new ApiError("Image is too large.", 413);
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+
+    if (!buffer.length) {
+      throw new ApiError("Downloaded image is empty.", 502);
+    }
+
+    if (buffer.length > MAX_IMAGE_BYTES) {
+      throw new ApiError("Image is too large.", 413);
+    }
+
+    return buffer;
+
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new ApiError("Image download timed out.", 504);
+    }
+
+    if (err instanceof ApiError) {
+      throw err;
+    }
+
+    throw new ApiError(
+      `Image download failed: ${err.message}`,
+      502
+    );
+
   } finally {
     clearTimeout(timeoutId);
   }
@@ -154,7 +205,7 @@ async function buildMatricesFromBuffer(inputBuffer) {
     info.height !== ROWS ||
     info.channels < 4
   ) {
-    throw new Error("Failed to process image pixels.");
+    throw new ApiError("Failed to process image pixels.", 422);
   }
 
   const matrix = [];
@@ -195,14 +246,17 @@ app.get("/", (req, res) => {
 
 app.get("/convert", async (req, res) => {
   const imageUrl = req.query.url;
-
   let mode = req.query.mode;
 
   if (!mode && req.query.no_bg === "1") {
     mode = "2";
   }
 
-  if (!["1", "2", "3", undefined].includes(mode)) {
+  if (mode === undefined) {
+    mode = "1";
+  }
+
+  if (!["1", "2", "3"].includes(mode)) {
     return res.status(400).json({
       ok: false,
       error: "Invalid mode. Use 1, 2 or 3."
@@ -212,7 +266,7 @@ app.get("/convert", async (req, res) => {
   if (!imageUrl || typeof imageUrl !== "string") {
     return res.status(400).json({
       ok: false,
-      error: "Missing 'url' query parameter."
+      error: "Missing or invalid url parameter."
     });
   }
 
@@ -238,21 +292,30 @@ app.get("/convert", async (req, res) => {
   }
 
   try {
+    console.log("Starting conversion:", {
+      host: parsedUrl.hostname,
+      mode
+    });
+
     let workingBuffer = await fetchBufferWithTimeout(
       parsedUrl.toString()
     );
 
-    const selectedMode = mode || "1";
+    console.log("Image downloaded:", workingBuffer.length, "bytes");
 
-    if (selectedMode === "2" || selectedMode === "3") {
+    if (mode === "2" || mode === "3") {
       workingBuffer = await processBackground(
         workingBuffer,
-        selectedMode
+        mode
       );
+
+      console.log("Background processing completed.");
     }
 
     const { matrix, alpha_matrix } =
       await buildMatricesFromBuffer(workingBuffer);
+
+    console.log("Conversion completed successfully.");
 
     return res.status(200).json({
       ok: true,
@@ -260,23 +323,19 @@ app.get("/convert", async (req, res) => {
       cols: COLS,
       width: COLS,
       height: ROWS,
-      mode: selectedMode,
-      bg_removed: selectedMode !== "1",
+      mode,
+      bg_removed: mode !== "1",
       matrix,
       alpha_matrix
     });
 
   } catch (err) {
-    console.error("Conversion error:", err);
+    console.error("Conversion error:", err.message);
+    console.error(err.stack);
 
-    const msg =
-      err && err.name === "AbortError"
-        ? "Image download timed out."
-        : "Error processing image.";
-
-    return res.status(500).json({
+    return res.status(err.statusCode || 500).json({
       ok: false,
-      error: msg
+      error: err.message || "Unknown processing error."
     });
   }
 });
