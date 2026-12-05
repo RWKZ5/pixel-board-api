@@ -1,15 +1,28 @@
+
 const express = require("express");
 const sharp = require("sharp");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const fs = require("fs/promises");
+const os = require("os");
+const path = require("path");
+
+const execFileAsync = promisify(execFile);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const BG_REMOVER_BASE_URL = (process.env.BG_REMOVER_URL || "").trim().replace(/\/+$/, "");
+const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
 
 const COLS = 66;
 const ROWS = 42;
 
 app.get("/", (req, res) => {
-  res.status(200).json({ ok: true, service: "pixel-board-api", width: COLS, height: ROWS });
+  res.status(200).json({
+    ok: true,
+    service: "pixel-board-api",
+    width: COLS,
+    height: ROWS
+  });
 });
 
 async function fetchBufferWithTimeout(targetUrl, timeoutMs = 15000) {
@@ -28,22 +41,52 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 15000) {
       throw new Error(`HTTP ${response.status}`);
     }
 
-    const arrayBuffer = await response.arrayBuffer();
-    return Buffer.from(arrayBuffer);
+    return Buffer.from(await response.arrayBuffer());
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
+async function removeBackground(imageUrl) {
+  const tempDir = await fs.mkdtemp(
+    path.join(os.tmpdir(), "pixel-board-")
+  );
+
+  const outputPath = path.join(tempDir, "output.png");
+
+  try {
+    await execFileAsync(
+      PYTHON_BIN,
+      [
+        path.join(__dirname, "bg_remover.py"),
+        imageUrl,
+        outputPath
+      ],
+      {
+        timeout: 120000,
+        maxBuffer: 10 * 1024 * 1024
+      }
+    );
+
+    return await fs.readFile(outputPath);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
 async function buildMatricesFromBuffer(inputBuffer) {
-  // استخراج RGB و Alpha بدقة 66x42 مع الحفاظ على قناة الشفافية
   const { data, info } = await sharp(inputBuffer)
     .resize(COLS, ROWS, { fit: "fill" })
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  if (!data || info.width !== COLS || info.height !== ROWS || info.channels < 4) {
+  if (
+    !data ||
+    info.width !== COLS ||
+    info.height !== ROWS ||
+    info.channels < 4
+  ) {
     throw new Error("Failed to process image pixels.");
   }
 
@@ -54,16 +97,19 @@ async function buildMatricesFromBuffer(inputBuffer) {
   for (let r = 0; r < ROWS; r++) {
     const rowRgb = [];
     const rowAlpha = [];
+
     for (let c = 0; c < COLS; c++) {
       const red = data[offset];
       const green = data[offset + 1];
       const blue = data[offset + 2];
       const alpha = data[offset + 3];
+
       offset += info.channels;
 
       rowRgb.push([red, green, blue]);
       rowAlpha.push(alpha);
     }
+
     matrix.push(rowRgb);
     alpha_matrix.push(rowAlpha);
   }
@@ -76,38 +122,58 @@ app.get("/convert", async (req, res) => {
   const noBg = req.query.no_bg === "1" || req.query.mode === "3";
 
   if (!imageUrl || typeof imageUrl !== "string") {
-    return res.status(400).json({ ok: false, error: "Missing 'url' query parameter." });
+    return res.status(400).json({
+      ok: false,
+      error: "Missing 'url' query parameter."
+    });
   }
 
   let parsedUrl;
+
   try {
     parsedUrl = new URL(imageUrl);
   } catch (_) {
-    return res.status(400).json({ ok: false, error: "Invalid image URL." });
+    return res.status(400).json({
+      ok: false,
+      error: "Invalid image URL."
+    });
   }
 
-  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-    return res.status(400).json({ ok: false, error: "Only HTTP/HTTPS URLs are supported." });
+  if (
+    parsedUrl.protocol !== "https:" &&
+    parsedUrl.protocol !== "http:"
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: "Only HTTP/HTTPS URLs are supported."
+    });
   }
 
   try {
     let workingBuffer;
     let bgRemoved = false;
 
-    if (noBg && BG_REMOVER_BASE_URL) {
+    if (noBg) {
       try {
-        const removeEndpoint = `${BG_REMOVER_BASE_URL}/remove?url=${encodeURIComponent(parsedUrl.toString())}`;
-        workingBuffer = await fetchBufferWithTimeout(removeEndpoint, 30000);
+        workingBuffer = await removeBackground(parsedUrl.toString());
         bgRemoved = true;
-      } catch (_) {
-        // في حال تعذر الوصول لخدمة إزالة الخلفية، نتابع بالصورة الأصلية بدلاً من فشل الطلب
-        workingBuffer = await fetchBufferWithTimeout(parsedUrl.toString(), 15000);
+      } catch (error) {
+        console.error("Background removal failed:", error.message);
+
+        workingBuffer = await fetchBufferWithTimeout(
+          parsedUrl.toString(),
+          15000
+        );
       }
     } else {
-      workingBuffer = await fetchBufferWithTimeout(parsedUrl.toString(), 15000);
+      workingBuffer = await fetchBufferWithTimeout(
+        parsedUrl.toString(),
+        15000
+      );
     }
 
-    const { matrix, alpha_matrix } = await buildMatricesFromBuffer(workingBuffer);
+    const { matrix, alpha_matrix } =
+      await buildMatricesFromBuffer(workingBuffer);
 
     return res.status(200).json({
       ok: true,
@@ -119,9 +185,19 @@ app.get("/convert", async (req, res) => {
       matrix,
       alpha_matrix
     });
+
   } catch (err) {
-    const msg = err && err.name === "AbortError" ? "Image download timed out." : "Error processing image.";
-    return res.status(500).json({ ok: false, error: msg });
+    console.error("Conversion error:", err);
+
+    const msg =
+      err && err.name === "AbortError"
+        ? "Image download timed out."
+        : "Error processing image.";
+
+    return res.status(500).json({
+      ok: false,
+      error: msg
+    });
   }
 });
 
