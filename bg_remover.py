@@ -1,9 +1,9 @@
 from io import BytesIO
+import requests
 from PIL import Image
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
-from rembg import remove, new_session
-import requests
+from rembg import new_session, remove
 
 app = FastAPI()
 session = new_session("isnet-anime")
@@ -21,20 +21,28 @@ def _fit_max_side(img: Image.Image, max_side: int = MAX_SIDE) -> Image.Image:
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
+def remove_bg_bytes(raw_bytes: bytes) -> Image.Image:
+    img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
+    img = _fit_max_side(img)
+    out = remove(img, session=session)
+    return out.convert("RGBA")
+
+
+def remove_bg_url(url: str, timeout: int = 15) -> Image.Image:
+    r = requests.get(url, headers=HEADERS, timeout=timeout)
+    r.raise_for_status()
+    return remove_bg_bytes(r.content)
+
+
 @app.get("/remove")
 def remove_bg(url: str):
     try:
-        r = requests.get(url, headers=HEADERS, timeout=15)
-        r.raise_for_status()
-        img = Image.open(BytesIO(r.content)).convert("RGBA")
-    except Exception:
+        out = remove_bg_url(url)
+    except requests.RequestException:
         raise HTTPException(status_code=400, detail="الرابط غير صالح")
-
-    try:
-        img = _fit_max_side(img)
-        out = remove(img, session=session)
-        buf = BytesIO()
-        out.save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png")
     except Exception:
         raise HTTPException(status_code=500, detail="تعذر إزالة الخلفية من الصورة")
+
+    buf = BytesIO()
+    out.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
