@@ -9,7 +9,6 @@ const COLS = 66;
 const ROWS = 42;
 const MAX_SIDE = 1024;
 
-// يحدد البكسلات التي تشبه الخلفية البيضاء
 function isWhiteBackground(data, offset) {
   const r = data[offset];
   const g = data[offset + 1];
@@ -24,7 +23,6 @@ function isWhiteBackground(data, offset) {
   return min >= 235 && (max - min) <= 22;
 }
 
-// إزالة الخلفية البيضاء المتصلة بحواف الصورة
 async function processBackground(inputBuffer, mode) {
   const { data, info } = await sharp(inputBuffer)
     .rotate()
@@ -57,7 +55,6 @@ async function processBackground(inputBuffer, mode) {
     queue[tail++] = index;
   }
 
-  // فحص أطراف الصورة
   for (let x = 0; x < width; x++) {
     addPixel(x);
     addPixel((height - 1) * width + x);
@@ -68,25 +65,19 @@ async function processBackground(inputBuffer, mode) {
     addPixel(y * width + width - 1);
   }
 
-  // الانتشار داخل الخلفية المتصلة بالحواف
   while (head < tail) {
     const index = queue[head++];
 
     const x = index % width;
     const y = Math.floor(index / width);
-
     const offset = index * 4;
 
     if (mode === "3") {
-      // خلفية سوداء بالكامل
-      if (visited[index]) {
-        data[offset] = 0;
-        data[offset + 1] = 0;
-        data[offset + 2] = 0;
-        data[offset + 3] = 255;
-      }
+      data[offset] = 0;
+      data[offset + 1] = 0;
+      data[offset + 2] = 0;
+      data[offset + 3] = 255;
     } else {
-      // خلفية شفافة
       data[offset + 3] = 0;
     }
 
@@ -96,7 +87,6 @@ async function processBackground(inputBuffer, mode) {
     if (y < height - 1) addPixel(index + width);
   }
 
-  // في وضع الأسود، المناطق الشفافة الأصلية تصبح سوداء أيضًا
   if (mode === "3") {
     for (let i = 0; i < total; i++) {
       const offset = i * 4;
@@ -119,20 +109,30 @@ async function processBackground(inputBuffer, mode) {
   }).png().toBuffer();
 }
 
-async function fetchBufferWithTimeout(targetUrl, timeoutMs = 15000) {
+async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const response = await fetch(targetUrl, {
       signal: controller.signal,
+      redirect: "follow",
       headers: {
-        "User-Agent": "Mozilla/5.0 (PixelBoardConverter/1.0)"
+        "User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "Referer": "https://nekos.best/",
+        "Origin": "https://nekos.best"
       }
     });
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+
+    if (!contentType.startsWith("image/")) {
+      throw new Error(`Not an image: ${contentType}`);
     }
 
     return Buffer.from(await response.arrayBuffer());
@@ -174,7 +174,6 @@ async function buildMatricesFromBuffer(inputBuffer) {
       ]);
 
       rowAlpha.push(data[offset + 3]);
-
       offset += info.channels;
     }
 
@@ -197,7 +196,6 @@ app.get("/", (req, res) => {
 app.get("/convert", async (req, res) => {
   const imageUrl = req.query.url;
 
-  // التوافق مع no_bg=1 القديم
   let mode = req.query.mode;
 
   if (!mode && req.query.no_bg === "1") {
@@ -241,8 +239,7 @@ app.get("/convert", async (req, res) => {
 
   try {
     let workingBuffer = await fetchBufferWithTimeout(
-      parsedUrl.toString(),
-      15000
+      parsedUrl.toString()
     );
 
     const selectedMode = mode || "1";
