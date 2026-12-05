@@ -13,7 +13,6 @@ const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 class ApiError extends Error {
   constructor(message, statusCode = 500) {
     super(message);
-    this.name = "ApiError";
     this.statusCode = statusCode;
   }
 }
@@ -120,20 +119,23 @@ async function processBackground(inputBuffer, mode) {
 
 async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    timeoutMs
+  );
 
   try {
     const response = await fetch(targetUrl, {
       signal: controller.signal,
       redirect: "follow",
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "image/png,image/jpeg,image/webp,image/*,*/*;q=0.8",
-        "Referer": "https://nekos.best/"
+        "User-Agent": "PixelBoardAPI (https://pixel-board-api.onrender.com)",
+        "Accept": "image/png,image/jpeg,image/webp,image/*,*/*;q=0.8"
       }
     });
 
-    const contentType = response.headers.get("content-type") || "unknown";
+    const contentType =
+      response.headers.get("content-type") || "unknown";
 
     if (!response.ok) {
       let body = "";
@@ -155,7 +157,9 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
       );
     }
 
-    const declaredSize = Number(response.headers.get("content-length") || 0);
+    const declaredSize = Number(
+      response.headers.get("content-length") || 0
+    );
 
     if (declaredSize > MAX_IMAGE_BYTES) {
       throw new ApiError("Image is too large.", 413);
@@ -205,7 +209,10 @@ async function buildMatricesFromBuffer(inputBuffer) {
     info.height !== ROWS ||
     info.channels < 4
   ) {
-    throw new ApiError("Failed to process image pixels.", 422);
+    throw new ApiError(
+      "Failed to process image pixels.",
+      422
+    );
   }
 
   const matrix = [];
@@ -301,7 +308,11 @@ app.get("/convert", async (req, res) => {
       parsedUrl.toString()
     );
 
-    console.log("Image downloaded:", workingBuffer.length, "bytes");
+    console.log(
+      "Image downloaded:",
+      workingBuffer.length,
+      "bytes"
+    );
 
     if (mode === "2" || mode === "3") {
       workingBuffer = await processBackground(
