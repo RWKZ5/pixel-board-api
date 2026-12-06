@@ -1567,6 +1567,8 @@ local catalogLastCategory = "neko"
 local catalogLastQuery = ""
 local catalogBusy = false
 local remoteCatalogSeenUrls = {}
+local remotePreviewWorkers = 0
+local MAX_REMOTE_PREVIEW_WORKERS = 3
 
 local function clearRemoteCatalogItems()
 	remoteCatalogSeenUrls = {} 
@@ -1640,7 +1642,12 @@ local function addRemoteCatalogItem(item, index)
 	local previewState = "loading"
 	local previewGrid = nil
 	task.spawn(function()
+		while remotePreviewWorkers >= MAX_REMOTE_PREVIEW_WORKERS do
+			task.wait(0.1)
+		end
+		remotePreviewWorkers += 1
 		local grid, previewErr = fetchImageMatrixFromApi(apiBox.Text, item.url, 4)
+		remotePreviewWorkers -= 1
 		if not itemButton.Parent then return end
 		if grid then
 			previewGrid = grid
