@@ -1,5 +1,4 @@
 const express = require("express");
-const sharp = require("sharp");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -208,54 +207,9 @@ function normalizeCatalogResults(payload) {
     }));
 }
 
-const { rgbToHsv } = require("./color-utils");
+const { buildMatricesFromBuffer } = require("./image-converter");
 
-async function buildMatricesFromBuffer(inputBuffer) {
-  // Preserve the image's proportions; transparent padding fills the unused board area.
-  const { data, info } = await sharp(inputBuffer)
-    .rotate()
-    .resize(COLS, ROWS, {
-      fit: "contain",
-      kernel: sharp.kernel.lanczos3,
-      background: { r: 0, g: 0, b: 0, alpha: 0 }
-    })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  if (!data || info.width !== COLS || info.height !== ROWS || info.channels < 4) {
-    throw new ApiError("Failed to process image pixels.", 422);
-  }
-
-  const matrix = [];
-  const alpha_matrix = [];
-  const hsv_matrix = [];
-  let offset = 0;
-
-  for (let r = 0; r < ROWS; r++) {
-    const rowRgb = [];
-    const rowAlpha = [];
-    const rowHsv = [];
-
-    for (let c = 0; c < COLS; c++) {
-      const red = data[offset];
-      const green = data[offset + 1];
-      const blue = data[offset + 2];
-      const alpha = data[offset + 3];
-
-      rowRgb.push([red, green, blue]);
-      rowAlpha.push(alpha);
-      rowHsv.push(rgbToHsv(red, green, blue));
-      offset += info.channels;
-    }
-
-    matrix.push(rowRgb);
-    alpha_matrix.push(rowAlpha);
-    hsv_matrix.push(rowHsv);
-  }
-
-  return { matrix, alpha_matrix, hsv_matrix };
-}
+const { buildMatricesFromBuffer } = require("./image-converter");
 
 app.get("/", (req, res) => {
   res.status(200).json({
