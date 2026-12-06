@@ -1,5 +1,4 @@
 const express = require("express");
-const sharp = require("sharp");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -208,37 +207,9 @@ function normalizeCatalogResults(payload) {
     }));
 }
 
-async function buildMatricesFromBuffer(inputBuffer) {
-  const { data, info } = await sharp(inputBuffer)
-    .resize(COLS, ROWS, { fit: "fill" })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
+const { buildMatricesFromBuffer } = require("./image-converter");
 
-  if (!data || info.width !== COLS || info.height !== ROWS || info.channels < 4) {
-    throw new ApiError("Failed to process image pixels.", 422);
-  }
 
-  const matrix = [];
-  const alpha_matrix = [];
-  let offset = 0;
-
-  for (let r = 0; r < ROWS; r++) {
-    const rowRgb = [];
-    const rowAlpha = [];
-
-    for (let c = 0; c < COLS; c++) {
-      rowRgb.push([data[offset], data[offset + 1], data[offset + 2]]);
-      rowAlpha.push(data[offset + 3]);
-      offset += info.channels;
-    }
-
-    matrix.push(rowRgb);
-    alpha_matrix.push(rowAlpha);
-  }
-
-  return { matrix, alpha_matrix };
-}
 
 app.get("/", (req, res) => {
   res.status(200).json({
@@ -386,7 +357,7 @@ app.get("/convert", async (req, res) => {
       console.log("Background processing completed.");
     }
 
-    const { matrix, alpha_matrix } = await buildMatricesFromBuffer(workingBuffer);
+    const { matrix, alpha_matrix, hsv_matrix } = await buildMatricesFromBuffer(workingBuffer);
     console.log("Conversion completed successfully.");
 
     return res.status(200).json({
@@ -398,7 +369,9 @@ app.get("/convert", async (req, res) => {
       mode,
       bg_removed: mode !== "1",
       matrix,
-      alpha_matrix
+      alpha_matrix,
+      // Normalized hue, saturation and value (0..1) for color-wheel calibration.
+      hsv_matrix
     });
   } catch (err) {
     console.error("Conversion error:", err.message);
