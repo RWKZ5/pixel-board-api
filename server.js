@@ -209,7 +209,7 @@ function normalizeCatalogResults(payload) {
 
 const { buildMatricesFromBuffer } = require("./image-converter");
 
-const { buildMatricesFromBuffer } = require("./image-converter");
+
 
 app.get("/", (req, res) => {
   res.status(200).json({
