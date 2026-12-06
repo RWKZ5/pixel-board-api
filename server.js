@@ -212,7 +212,7 @@ const { buildMatricesFromBuffer } = require("./image-converter");
 
 
 
-app.get("/", (req, res) => {
+app.get("/api/status", (req, res) => {
   res.status(200).json({
     ok: true,
     service: "pixel-board-api",
@@ -221,6 +221,10 @@ app.get("/", (req, res) => {
     catalog: true,
     modes: [1, 2, 3]
   });
+});
+
+app.get("/", (req, res) => {
+  res.sendFile(require("path").join(__dirname, "public", "index.html"));
 });
 
 // Live image categories only. No asset files are downloaded or stored here.
