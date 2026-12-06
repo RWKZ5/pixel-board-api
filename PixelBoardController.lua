@@ -558,163 +558,36 @@ local function fitAspectRatioBounds(srcW, srcH, maxRows, maxCols, scaleFactor)
 end
 
 local function buildStyledColorGrid(rawRgb, styleMode, srcW, srcH, alphaGrid)
-	local w = tonumber(srcW) or COLS
-	local h = tonumber(srcH) or ROWS
-	local vividRgb = enhanceColorGrid(rawRgb, ROWS, COLS, 1.16)
-
-	if styleMode == 3 then
-		local outH, outW = fitAspectRatioBounds(w, h, ROWS, COLS, 0.88)
-		local startR = math.floor((ROWS - outH) * 0.5) + 1
-		local startC = math.floor((COLS - outW) * 0.5) + 1
-		local resizedRgb = resampleRgbBilinear(vividRgb, ROWS, COLS, outH, outW)
-
-		local noBgGrid = {}
-		for r = 1, ROWS do
-			noBgGrid[r] = {}
-		end
-
-		if type(alphaGrid) == "table" then
-			local alphaAsRgb = {}
-			for r = 1, ROWS do
-				alphaAsRgb[r] = {}
-				for c = 1, COLS do
-					local a = (alphaGrid[r] and alphaGrid[r][c]) or 255
-					alphaAsRgb[r][c] = { a, a, a }
-				end
-			end
-			local resizedAlpha = resampleRgbBilinear(alphaAsRgb, ROWS, COLS, outH, outW)
-
-			for dr = 1, outH do
-				for dc = 1, outW do
-					if resizedAlpha[dr][dc][1] >= 165 then
-						local px = resizedRgb[dr][dc]
-						local pr, pg, pb = px[1], px[2], px[3]
-						local lum = pr * 0.299 + pg * 0.587 + pb * 0.114
-						local sat = math.max(pr, pg, pb) - math.min(pr, pg, pb)
-
-						local isGrayHalo = (sat < 16 and lum > 175)
-						if not isGrayHalo then
-							noBgGrid[startR + dr - 1][startC + dc - 1] = Color3.fromRGB(
-								clampByte(pr),
-								clampByte(pg),
-								clampByte(pb)
-							)
-						end
-					end
-				end
-			end
-		else
-			local mask = extractForegroundMask(vividRgb, ROWS, COLS)
-			local maskAsRgb = {}
-			for r = 1, ROWS do
-				maskAsRgb[r] = {}
-				for c = 1, COLS do
-					local v = mask[r][c] and 255 or 0
-					maskAsRgb[r][c] = { v, v, v }
-				end
-			end
-			local resizedMask = resampleRgbBilinear(maskAsRgb, ROWS, COLS, outH, outW)
-
-			for dr = 1, outH do
-				for dc = 1, outW do
-					if resizedMask[dr][dc][1] >= 150 then
-						local px = resizedRgb[dr][dc]
-						noBgGrid[startR + dr - 1][startC + dc - 1] = Color3.fromRGB(
-							clampByte(px[1]),
-							clampByte(px[2]),
-							clampByte(px[3])
-						)
-					end
-				end
-			end
-		end
-
-		return noBgGrid
-	end
-
-	if styleMode == 4 then
-		local grid = {}
-		for r = 1, ROWS do
-			grid[r] = {}
-			for c = 1, COLS do
-				local px = vividRgb[r][c]
-				grid[r][c] = Color3.fromRGB(
-					clampByte(px[1]),
-					clampByte(px[2]),
-					clampByte(px[3])
-				)
-			end
-		end
-		return grid
-	end
-
-	local mask = extractForegroundMask(vividRgb, ROWS, COLS)
-	local minR, maxR = ROWS + 1, 0
-	local minC, maxC = COLS + 1, 0
+	local vividRgb = enhanceColorGrid(rawRgb, ROWS, COLS, 1.10)
+	local grid = {}
+	local useAlpha = type(alphaGrid) == "table"
 
 	for r = 1, ROWS do
+		grid[r] = {}
 		for c = 1, COLS do
-			if mask[r][c] then
-				if r < minR then minR = r end
-				if r > maxR then maxR = r end
-				if c < minC then minC = c end
-				if c > maxC then maxC = c end
+			local px = vividRgb[r][c]
+			local color = Color3.fromRGB(clampByte(px[1]), clampByte(px[2]), clampByte(px[3]))
+			local alpha = useAlpha and tonumber(alphaGrid[r] and alphaGrid[r][c]) or 255
+			local visible = (not useAlpha) or (alpha and alpha >= 128)
+
+			if styleMode == 3 then
+				-- Transparent foreground: nil pixels are deliberately skipped by the drawing loop.
+				grid[r][c] = visible and color or nil
+			elseif styleMode == 5 then
+				-- Server mode 3 already turns the detected background black.
+				grid[r][c] = color
+			elseif styleMode == 4 then
+				grid[r][c] = color
+			else
+				local background = (styleMode == 2)
+					and Color3.fromRGB(255, 255, 255)
+					or Color3.fromRGB(0, 0, 0)
+				grid[r][c] = visible and color or background
 			end
 		end
 	end
 
-	if maxR < minR or maxC < minC then
-		minR, maxR = 1, ROWS
-		minC, maxC = 1, COLS
-	end
-
-	local cropH = maxR - minR + 1
-	local cropW = maxC - minC + 1
-
-	local croppedRgb = {}
-	local croppedMask = {}
-	for r = 1, cropH do
-		croppedRgb[r] = {}
-		croppedMask[r] = {}
-		for c = 1, cropW do
-			croppedRgb[r][c] = vividRgb[minR + r - 1][minC + c - 1]
-			croppedMask[r][c] = mask[minR + r - 1][minC + c - 1] and 255 or 0
-		end
-	end
-
-	local fitH, fitW = fitAspectRatioBounds(cropW, cropH, ROWS, COLS, 0.86)
-	local startR = math.floor((ROWS - fitH) * 0.5) + 1
-	local startC = math.floor((COLS - fitW) * 0.5) + 1
-
-	local fittedRgb = resampleRgbBilinear(croppedRgb, cropH, cropW, fitH, fitW)
-	local fittedMask = resampleRgbBilinear(croppedMask, cropH, cropW, fitH, fitW)
-
-	local fillColor = (styleMode == 2)
-		and Color3.fromRGB(255, 255, 255)
-		or Color3.fromRGB(0, 0, 0)
-
-	local centeredGrid = {}
-	for r = 1, ROWS do
-		centeredGrid[r] = {}
-		for c = 1, COLS do
-			centeredGrid[r][c] = fillColor
-		end
-	end
-
-	for dr = 1, fitH do
-		for dc = 1, fitW do
-			if fittedMask[dr][dc][1] >= 140 then
-				local px = fittedRgb[dr][dc]
-				centeredGrid[startR + dr - 1][startC + dc - 1] = Color3.fromRGB(
-					clampByte(px[1]),
-					clampByte(px[2]),
-					clampByte(px[3])
-				)
-			end
-		end
-	end
-
-	return centeredGrid
+	return grid
 end
 
 local function fetchImageMatrixFromApi(apiBase, imageUrl, styleMode)
@@ -734,10 +607,13 @@ local function fetchImageMatrixFromApi(apiBase, imageUrl, styleMode)
 		return nil, "يجب أن يبدأ رابط الصورة بـ http:// أو https://"
 	end
 
-	local endpoint = cleanBase .. "/convert?url=" .. urlEncode(cleanImgUrl)
-	if styleMode == 3 then
-		endpoint = endpoint .. "&no_bg=1"
+	local apiMode = "1"
+	if styleMode == 1 or styleMode == 2 or styleMode == 3 then
+		apiMode = "2"
+	elseif styleMode == 5 then
+		apiMode = "3"
 	end
+	local endpoint = cleanBase .. "/convert?url=" .. urlEncode(cleanImgUrl) .. "&mode=" .. apiMode
 
 	local bodyText, err = httpGetText(endpoint)
 	if not bodyText then
@@ -1356,9 +1232,57 @@ closePickerBtn.TextSize = 12
 closePickerBtn.Parent = pickerFrame
 Instance.new("UICorner", closePickerBtn).CornerRadius = UDim.new(0, 6)
 
+local catalogSearchBox = Instance.new("TextBox")
+catalogSearchBox.Size = UDim2.new(0.58, -10, 0, 28)
+catalogSearchBox.Position = UDim2.new(0, 8, 0, 38)
+catalogSearchBox.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+catalogSearchBox.TextColor3 = Color3.new(1, 1, 1)
+catalogSearchBox.PlaceholderText = "بحث (بالإنجليزية)"
+catalogSearchBox.Text = ""
+catalogSearchBox.ClearTextOnFocus = false
+catalogSearchBox.Font = Enum.Font.Gotham
+catalogSearchBox.TextSize = 11
+catalogSearchBox.Parent = pickerFrame
+Instance.new("UICorner", catalogSearchBox).CornerRadius = UDim.new(0, 6)
+
+local catalogCategoryBox = Instance.new("TextBox")
+catalogCategoryBox.Size = UDim2.new(0.42, -10, 0, 28)
+catalogCategoryBox.Position = UDim2.new(0.58, 2, 0, 38)
+catalogCategoryBox.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+catalogCategoryBox.TextColor3 = Color3.new(1, 1, 1)
+catalogCategoryBox.PlaceholderText = "الفئة مثل neko"
+catalogCategoryBox.Text = "neko"
+catalogCategoryBox.ClearTextOnFocus = false
+catalogCategoryBox.Font = Enum.Font.Gotham
+catalogCategoryBox.TextSize = 11
+catalogCategoryBox.Parent = pickerFrame
+Instance.new("UICorner", catalogCategoryBox).CornerRadius = UDim.new(0, 6)
+
+local catalogSearchButton = Instance.new("TextButton")
+catalogSearchButton.Size = UDim2.new(0.48, -10, 0, 26)
+catalogSearchButton.Position = UDim2.new(0, 8, 0, 69)
+catalogSearchButton.BackgroundColor3 = Color3.fromRGB(46, 125, 215)
+catalogSearchButton.Text = "بحث"
+catalogSearchButton.TextColor3 = Color3.new(1, 1, 1)
+catalogSearchButton.Font = Enum.Font.GothamBold
+catalogSearchButton.TextSize = 11
+catalogSearchButton.Parent = pickerFrame
+Instance.new("UICorner", catalogSearchButton).CornerRadius = UDim.new(0, 6)
+
+local catalogLoadButton = Instance.new("TextButton")
+catalogLoadButton.Size = UDim2.new(0.48, -10, 0, 26)
+catalogLoadButton.Position = UDim2.new(0.52, 2, 0, 69)
+catalogLoadButton.BackgroundColor3 = Color3.fromRGB(38, 145, 100)
+catalogLoadButton.Text = "تحميل الفئة"
+catalogLoadButton.TextColor3 = Color3.new(1, 1, 1)
+catalogLoadButton.Font = Enum.Font.GothamBold
+catalogLoadButton.TextSize = 11
+catalogLoadButton.Parent = pickerFrame
+Instance.new("UICorner", catalogLoadButton).CornerRadius = UDim.new(0, 6)
+
 local scrollList = Instance.new("ScrollingFrame")
-scrollList.Size = UDim2.new(1, -16, 1, -44)
-scrollList.Position = UDim2.new(0, 8, 0, 38)
+scrollList.Size = UDim2.new(1, -16, 1, -132)
+scrollList.Position = UDim2.new(0, 8, 0, 100)
 scrollList.BackgroundColor3 = Color3.fromRGB(27, 30, 38)
 scrollList.BorderSizePixel = 0
 scrollList.ScrollBarThickness = 5
@@ -1366,6 +1290,17 @@ scrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
 scrollList.CanvasSize = UDim2.new(0, 0, 0, 0)
 scrollList.Parent = pickerFrame
 Instance.new("UICorner", scrollList).CornerRadius = UDim.new(0, 8)
+
+local catalogMoreButton = Instance.new("TextButton")
+catalogMoreButton.Size = UDim2.new(1, -16, 0, 25)
+catalogMoreButton.Position = UDim2.new(0, 8, 1, -28)
+catalogMoreButton.BackgroundColor3 = Color3.fromRGB(65, 75, 95)
+catalogMoreButton.Text = "تحميل 20 نتيجة إضافية"
+catalogMoreButton.TextColor3 = Color3.new(1, 1, 1)
+catalogMoreButton.Font = Enum.Font.GothamBold
+catalogMoreButton.TextSize = 11
+catalogMoreButton.Parent = pickerFrame
+Instance.new("UICorner", catalogMoreButton).CornerRadius = UDim.new(0, 6)
 
 local listLayout = Instance.new("UIListLayout")
 listLayout.Padding = UDim.new(0, 6)
@@ -1609,12 +1544,238 @@ for _, catName in ipairs(CATEGORY_ORDER) do
 					return
 				end
 				pickerFrame.Visible = false
-				local grid = buildSpriteColorGrid(sprite, currentStyleMode)
+				local spriteMode = (currentStyleMode == 5) and 1 or currentStyleMode
+				local grid = buildSpriteColorGrid(sprite, spriteMode)
+				if currentStyleMode == 5 then
+					for r = 1, ROWS do
+						for c = 1, COLS do
+							if grid[r][c] == Color3.fromRGB(0, 0, 0) then
+								grid[r][c] = Color3.fromRGB(0, 0, 0)
+							end
+						end
+					end
+				end
 				startNewDrawing(grid, sprite.name)
 			end)
 		end
 	end
 end
+
+-- Remote catalog: categories, search and on-demand batches from PixelBoard API.
+local catalogLastMode = "category"
+local catalogLastCategory = "neko"
+local catalogLastQuery = ""
+local catalogBusy = false
+local remoteCatalogSeenUrls = {}
+
+local function clearRemoteCatalogItems()
+	remoteCatalogSeenUrls = {} 
+	for _, child in ipairs(scrollList:GetChildren()) do
+		if child:GetAttribute("RemoteCatalogItem") then
+			child:Destroy()
+		end
+	end
+end
+
+local function buildRemoteMiniPreview(parent, grid)
+	local previewBox = Instance.new("Frame")
+	previewBox.Name = "Thumbnail"
+	previewBox.Size = UDim2.new(0, 66, 0, 54)
+	previewBox.Position = UDim2.new(1, -74, 0.5, -27)
+	previewBox.BackgroundColor3 = Color3.fromRGB(17, 19, 25)
+	previewBox.BorderSizePixel = 0
+	previewBox.Parent = parent
+	Instance.new("UICorner", previewBox).CornerRadius = UDim.new(0, 5)
+
+	local sampleRows, sampleCols = 9, 14
+	local cellW, cellH = 4, 4
+	local startX = math.floor((66 - sampleCols * cellW) / 2)
+	local startY = math.floor((54 - sampleRows * cellH) / 2)
+	for pr = 1, sampleRows do
+		for pc = 1, sampleCols do
+			local sourceR = math.clamp(math.floor((pr - 0.5) * ROWS / sampleRows) + 1, 1, ROWS)
+			local sourceC = math.clamp(math.floor((pc - 0.5) * COLS / sampleCols) + 1, 1, COLS)
+			local color = grid[sourceR] and grid[sourceR][sourceC]
+			if color then
+				local pixel = Instance.new("Frame")
+				pixel.Size = UDim2.new(0, cellW, 0, cellH)
+				pixel.Position = UDim2.new(0, startX + (pc - 1) * cellW, 0, startY + (pr - 1) * cellH)
+				pixel.BackgroundColor3 = color
+				pixel.BorderSizePixel = 0
+				pixel.Parent = previewBox
+			end
+		end
+	end
+end
+
+local function addRemoteCatalogItem(item, index)
+	if type(item) ~= "table" or type(item.url) ~= "string" then return false end
+	if remoteCatalogSeenUrls[item.url] then return false end
+	remoteCatalogSeenUrls[item.url] = true
+
+	local itemButton = Instance.new("TextButton")
+	itemButton.Name = "RemoteCatalog_" .. tostring(index)
+	itemButton.Size = UDim2.new(1, 0, 0, 64)
+	itemButton.BackgroundColor3 = Color3.fromRGB(34, 38, 49)
+	itemButton.Text = ""
+	itemButton.LayoutOrder = 10000 + index
+	itemButton:SetAttribute("RemoteCatalogItem", true)
+	itemButton.Parent = scrollList
+	Instance.new("UICorner", itemButton).CornerRadius = UDim.new(0, 7)
+
+	local credit = item.artist_name and (" | " .. tostring(item.artist_name)) or ""
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -94, 1, 0)
+	label.Position = UDim2.new(0, 8, 0, 0)
+	label.BackgroundTransparency = 1
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextWrapped = true
+	label.TextColor3 = Color3.fromRGB(235, 240, 248)
+	label.Font = Enum.Font.GothamSemibold
+	label.TextSize = 10
+	label.Text = "رسمة " .. tostring(index) .. credit .. "\nجاري تجهيز المعاينة..."
+	label.Parent = itemButton
+
+	local previewState = "loading"
+	local previewGrid = nil
+	task.spawn(function()
+		local grid, previewErr = fetchImageMatrixFromApi(apiBox.Text, item.url, 4)
+		if not itemButton.Parent then return end
+		if grid then
+			previewGrid = grid
+			previewState = "ready"
+			label.Text = "رسمة " .. tostring(index) .. credit
+			buildRemoteMiniPreview(itemButton, grid)
+		else
+			previewState = "failed"
+			label.Text = "رسمة " .. tostring(index) .. credit .. "\nتعذرت المعاينة؛ اضغط للمحاولة"
+		end
+	end)
+
+	itemButton.MouseButton1Click:Connect(function()
+		if catalogBusy then return end
+		if not getSeatedSeat() then
+			setStatus("اجلس على مقعد مرتبط بلوحة أولاً.", true)
+			return
+		end
+		pickerFrame.Visible = false
+		setStatus("جاري تجهيز الرسمة من المكتبة...", false)
+		task.spawn(function()
+			local grid, err
+			if previewState == "ready" and currentStyleMode == 4 then
+				grid = previewGrid
+			else
+				grid, err = fetchImageMatrixFromApi(apiBox.Text, item.url, currentStyleMode)
+			end
+			if not grid then
+				setStatus(err or "تعذر تحميل الرسمة.", true)
+				return
+			end
+			local source = "المكتبة" .. credit
+			startNewDrawing(grid, source)
+		end)
+	end)
+	return true
+end
+
+local function requestCatalog(path, append)
+	if catalogBusy then return end
+	catalogBusy = true
+	catalogSearchButton.Text = "..."
+	catalogLoadButton.Text = "..."
+	local base = string.gsub(apiBox.Text or "", "/+$", "")
+	local body, err = httpGetText(base .. path)
+	if not body then
+		catalogBusy = false
+		catalogSearchButton.Text = "بحث"
+		catalogLoadButton.Text = "تحميل الفئة"
+		setStatus("تعذر تحميل المكتبة: " .. tostring(err), true)
+		return
+	end
+	local ok, payload = pcall(function() return HttpService:JSONDecode(body) end)
+	if not ok or type(payload) ~= "table" or payload.ok ~= true then
+		catalogBusy = false
+		catalogSearchButton.Text = "بحث"
+		catalogLoadButton.Text = "تحميل الفئة"
+		setStatus("رد المكتبة غير صالح: " .. tostring(payload and payload.error), true)
+		return
+	end
+	if not append then clearRemoteCatalogItems() end
+	local results = payload.results or {}
+	local currentCount = 0
+	for _, child in ipairs(scrollList:GetChildren()) do
+		if child:GetAttribute("RemoteCatalogItem") then currentCount += 1 end
+	end
+	local addedCount = 0
+	for _, item in ipairs(results) do
+		if addRemoteCatalogItem(item, currentCount + addedCount + 1) then
+			addedCount += 1
+		end
+	end
+	catalogBusy = false
+	catalogSearchButton.Text = "بحث"
+	catalogLoadButton.Text = "تحميل الفئة"
+	if append and addedCount == 0 then
+		setStatus("ما فيه نتائج جديدة في الدفعة الحالية؛ تم تجاهل الرسومات المكررة.", false)
+	else
+		setStatus("أضيفت " .. tostring(addedCount) .. " رسمة جديدة من أصل " .. tostring(#results) .. " نتيجة.", false)
+	end
+end
+
+local function loadCatalogCategories()
+	local base = string.gsub(apiBox.Text or "", "/+$", "")
+	local body, err = httpGetText(base .. "/catalog/categories")
+	if not body then
+		setStatus("تعذر جلب الفئات: " .. tostring(err), true)
+		return
+	end
+	local ok, payload = pcall(function() return HttpService:JSONDecode(body) end)
+	if not ok or type(payload) ~= "table" or type(payload.categories) ~= "table" then
+		setStatus("تعذر قراءة فئات المكتبة.", true)
+		return
+	end
+	local names = {}
+	for _, category in ipairs(payload.categories) do
+		if type(category.name) == "string" then table.insert(names, category.name) end
+	end
+	setStatus("فئات الصور المتاحة: " .. table.concat(names, "، "), false)
+end
+
+catalogSearchButton.MouseButton1Click:Connect(function()
+	local query = string.gsub(catalogSearchBox.Text or "", "^%s*(.-)%s*$", "%1")
+	if #query < 2 then
+		setStatus("اكتب حرفين على الأقل للبحث (بالإنجليزية).", true)
+		return
+	end
+	catalogLastMode = "search"
+	catalogLastQuery = query
+	catalogLastCategory = string.lower(catalogCategoryBox.Text or "")
+	local path = "/catalog/search?query=" .. urlEncode(query) .. "&amount=20"
+	if catalogLastCategory ~= "" then path = path .. "&category=" .. urlEncode(catalogLastCategory) end
+	requestCatalog(path, false)
+end)
+
+catalogLoadButton.MouseButton1Click:Connect(function()
+	local category = string.lower(string.gsub(catalogCategoryBox.Text or "", "^%s*(.-)%s*$", "%1"))
+	if category == "" then
+		setStatus("اكتب اسم الفئة أولاً؛ الفئات المتاحة تظهر عند فتح المكتبة.", true)
+		return
+	end
+	catalogLastMode = "category"
+	catalogLastCategory = category
+	requestCatalog("/catalog/" .. urlEncode(category) .. "?amount=20", false)
+end)
+
+catalogMoreButton.MouseButton1Click:Connect(function()
+	if catalogLastMode == "search" then
+		local path = "/catalog/search?query=" .. urlEncode(catalogLastQuery) .. "&amount=20"
+		if catalogLastCategory ~= "" then path = path .. "&category=" .. urlEncode(catalogLastCategory) end
+		requestCatalog(path, true)
+	else
+		requestCatalog("/catalog/" .. urlEncode(catalogLastCategory) .. "?amount=20", true)
+	end
+end)
 
 local styleLabels = {
 	[1] = {
@@ -1632,12 +1793,16 @@ local styleLabels = {
 	[4] = {
 		"وضع الرسم: صورة كاملة",
 		"رسم الصورة بألوانها الطبيعية الواضحة على اللوحة."
+	},
+	[5] = {
+		"وضع الرسم: الشخصية فقط وخلفية سوداء",
+		"تحويل الخلفية المكتشفة إلى أسود مع إبقاء الشخصية."
 	}
 }
 
 styleModeBtn.MouseButton1Click:Connect(function()
 	currentStyleMode = currentStyleMode + 1
-	if currentStyleMode > 4 then
+	if currentStyleMode > 5 then
 		currentStyleMode = 1
 	end
 	local info = styleLabels[currentStyleMode]
@@ -1647,6 +1812,20 @@ end)
 
 catalogButton.MouseButton1Click:Connect(function()
 	pickerFrame.Visible = not pickerFrame.Visible
+	if pickerFrame.Visible then
+		local hasRemoteItems = false
+		for _, child in ipairs(scrollList:GetChildren()) do
+			if child:GetAttribute("RemoteCatalogItem") then
+				hasRemoteItems = true
+				break
+			end
+		end
+		if not hasRemoteItems then
+			catalogLastMode = "category"
+			catalogLastCategory = "neko"
+			requestCatalog("/catalog/neko?amount=20", false)
+		end
+	end
 end)
 
 closePickerBtn.MouseButton1Click:Connect(function()
