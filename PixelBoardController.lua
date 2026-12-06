@@ -1813,7 +1813,18 @@ end)
 catalogButton.MouseButton1Click:Connect(function()
 	pickerFrame.Visible = not pickerFrame.Visible
 	if pickerFrame.Visible then
-		loadCatalogCategories()
+		local hasRemoteItems = false
+		for _, child in ipairs(scrollList:GetChildren()) do
+			if child:GetAttribute("RemoteCatalogItem") then
+				hasRemoteItems = true
+				break
+			end
+		end
+		if not hasRemoteItems then
+			catalogLastMode = "category"
+			catalogLastCategory = "neko"
+			requestCatalog("/catalog/neko?amount=20", false)
+		end
 	end
 end)
 
