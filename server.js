@@ -10,6 +10,7 @@ const MAX_SIDE = 1024;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const NEKOS_API = "https://nekos.best/api/v2";
 const NEKOS_USER_AGENT = "PixelBoardAPI (https://github.com/RWKZ5/pixel-board-api)";
+const SAFE_IMAGE_CATEGORIES = new Set(["neko", "waifu", "husbando", "kitsune"]);
 
 class ApiError extends Error {
   constructor(message, statusCode = 500) {
@@ -232,7 +233,7 @@ app.get("/catalog/categories", async (req, res) => {
   try {
     const payload = await fetchNekosJson("/endpoints");
     const categories = Object.entries(payload || {})
-      .filter(([, details]) => details && String(details.format).toLowerCase() === "png")
+      .filter(([name, details]) => SAFE_IMAGE_CATEGORIES.has(name.toLowerCase()) && details && String(details.format).toLowerCase() === "png")
       .map(([name, details]) => ({ name, format: details.format }));
 
     res.set("Cache-Control", "no-store");
@@ -257,8 +258,8 @@ app.get("/catalog/search", async (req, res) => {
   if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
     return res.status(400).json({ ok: false, error: "amount must be an integer from 1 to 20." });
   }
-  if (category && !/^[a-z0-9_-]{1,40}$/.test(category)) {
-    return res.status(400).json({ ok: false, error: "Invalid category." });
+  if (!SAFE_IMAGE_CATEGORIES.has(category)) {
+    return res.status(400).json({ ok: false, error: "Choose one of the available image categories." });
   }
 
   try {
@@ -286,7 +287,7 @@ app.get("/catalog/search", async (req, res) => {
 app.get("/catalog/:category", async (req, res) => {
   const category = String(req.params.category || "").toLowerCase();
 
-  if (!/^[a-z0-9_-]{1,40}$/.test(category) || category === "search" || category === "categories") {
+  if (!SAFE_IMAGE_CATEGORIES.has(category)) {
     return res.status(400).json({ ok: false, error: "Invalid catalog category." });
   }
 
