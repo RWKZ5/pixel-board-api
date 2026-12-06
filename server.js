@@ -208,9 +208,38 @@ function normalizeCatalogResults(payload) {
     }));
 }
 
+function rgbToHsv(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+
+  if (delta !== 0) {
+    if (max === r) h = ((g - b) / delta) % 6;
+    else if (max === g) h = (b - r) / delta + 2;
+    else h = (r - g) / delta + 4;
+
+    h /= 6;
+    if (h < 0) h += 1;
+  }
+
+  return [Number(h.toFixed(5)), Number((max === 0 ? 0 : delta / max).toFixed(5)), Number(max.toFixed(5))];
+}
+
 async function buildMatricesFromBuffer(inputBuffer) {
+  // "contain" keeps the source proportions and pads unused canvas cells transparently.
+  // This avoids stretching faces/characters to the 66x42 board's aspect ratio.
   const { data, info } = await sharp(inputBuffer)
-    .resize(COLS, ROWS, { fit: "fill" })
+    .rotate()
+    .resize(COLS, ROWS, {
+      fit: "contain",
+      kernel: sharp.kernel.lanczos3,
+      background: { r: 0, g: 0, b: 0, alpha: 0 }
+    })
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
@@ -221,23 +250,32 @@ async function buildMatricesFromBuffer(inputBuffer) {
 
   const matrix = [];
   const alpha_matrix = [];
+  const hsv_matrix = [];
   let offset = 0;
 
   for (let r = 0; r < ROWS; r++) {
     const rowRgb = [];
     const rowAlpha = [];
+    const rowHsv = [];
 
     for (let c = 0; c < COLS; c++) {
-      rowRgb.push([data[offset], data[offset + 1], data[offset + 2]]);
-      rowAlpha.push(data[offset + 3]);
+      const red = data[offset];
+      const green = data[offset + 1];
+      const blue = data[offset + 2];
+      const alpha = data[offset + 3];
+
+      rowRgb.push([red, green, blue]);
+      rowAlpha.push(alpha);
+      rowHsv.push(rgbToHsv(red, green, blue));
       offset += info.channels;
     }
 
     matrix.push(rowRgb);
     alpha_matrix.push(rowAlpha);
+    hsv_matrix.push(rowHsv);
   }
 
-  return { matrix, alpha_matrix };
+  return { matrix, alpha_matrix, hsv_matrix };
 }
 
 app.get("/", (req, res) => {
@@ -398,7 +436,10 @@ app.get("/convert", async (req, res) => {
       mode,
       bg_removed: mode !== "1",
       matrix,
-      alpha_matrix
+      alpha_matrix,
+      // HSV values are normalized to 0..1 for mapping onto the game's hue wheel
+      // and brightness control. Existing RGB/alpha fields remain backward-compatible.
+      hsv_matrix
     });
   } catch (err) {
     console.error("Conversion error:", err.message);
