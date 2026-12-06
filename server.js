@@ -1,4 +1,5 @@
 const express = require("express");
+const sharp = require("sharp");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
