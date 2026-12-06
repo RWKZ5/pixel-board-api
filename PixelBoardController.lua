@@ -1566,8 +1566,10 @@ local catalogLastMode = "category"
 local catalogLastCategory = "neko"
 local catalogLastQuery = ""
 local catalogBusy = false
+local remoteCatalogSeenUrls = {}
 
 local function clearRemoteCatalogItems()
+	remoteCatalogSeenUrls = {} 
 	for _, child in ipairs(scrollList:GetChildren()) do
 		if child:GetAttribute("RemoteCatalogItem") then
 			child:Destroy()
@@ -1576,7 +1578,10 @@ local function clearRemoteCatalogItems()
 end
 
 local function addRemoteCatalogItem(item, index)
-	if type(item) ~= "table" or type(item.url) ~= "string" then return end
+	if type(item) ~= "table" or type(item.url) ~= "string" then return false end
+	if remoteCatalogSeenUrls[item.url] then return false end
+	remoteCatalogSeenUrls[item.url] = true
+
 	local itemButton = Instance.new("TextButton")
 	itemButton.Name = "RemoteCatalog_" .. tostring(index)
 	itemButton.Size = UDim2.new(1, 0, 0, 48)
@@ -1617,6 +1622,7 @@ local function addRemoteCatalogItem(item, index)
 			startNewDrawing(grid, source)
 		end)
 	end)
+	return true
 end
 
 local function requestCatalog(path, append)
@@ -1647,13 +1653,20 @@ local function requestCatalog(path, append)
 	for _, child in ipairs(scrollList:GetChildren()) do
 		if child:GetAttribute("RemoteCatalogItem") then currentCount += 1 end
 	end
-	for i, item in ipairs(results) do
-		addRemoteCatalogItem(item, currentCount + i)
+	local addedCount = 0
+	for _, item in ipairs(results) do
+		if addRemoteCatalogItem(item, currentCount + addedCount + 1) then
+			addedCount += 1
+		end
 	end
 	catalogBusy = false
 	catalogSearchButton.Text = "بحث"
 	catalogLoadButton.Text = "تحميل الفئة"
-	setStatus("تم تحميل " .. tostring(#results) .. " نتيجة من المكتبة.", false)
+	if append and addedCount == 0 then
+		setStatus("ما فيه نتائج جديدة في الدفعة الحالية؛ تم تجاهل الرسومات المكررة.", false)
+	else
+		setStatus("أضيفت " .. tostring(addedCount) .. " رسمة جديدة من أصل " .. tostring(#results) .. " نتيجة.", false)
+	end
 end
 
 local function loadCatalogCategories()
@@ -1678,7 +1691,7 @@ end
 catalogSearchButton.MouseButton1Click:Connect(function()
 	local query = string.gsub(catalogSearchBox.Text or "", "^%s*(.-)%s*$", "%1")
 	if #query < 2 then
-		setStatus("اكتب كلمتين على الأقل للبحث (بالإنجليزية).", true)
+		setStatus("اكتب حرفين على الأقل للبحث (بالإنجليزية).", true)
 		return
 	end
 	catalogLastMode = "search"
