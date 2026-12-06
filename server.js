@@ -208,31 +208,7 @@ function normalizeCatalogResults(payload) {
     }));
 }
 
-function rgbToHsv(r, g, b) {
-  r /= 255;
-  g /= 255;
-  b /= 255;
-
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  let h = 0;
-
-  if (delta > 0) {
-    if (max === r) h = ((g - b) / delta) % 6;
-    else if (max === g) h = (b - r) / delta + 2;
-    else h = (r - g) / delta + 4;
-
-    h /= 6;
-    if (h < 0) h += 1;
-  }
-
-  return [
-    Number(h.toFixed(5)),
-    Number((max === 0 ? 0 : delta / max).toFixed(5)),
-    Number(max.toFixed(5))
-  ];
-}
+const { rgbToHsv } = require("./color-utils");
 
 async function buildMatricesFromBuffer(inputBuffer) {
   // Preserve the image's proportions; transparent padding fills the unused board area.
