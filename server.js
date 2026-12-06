@@ -390,6 +390,41 @@ app.get("/convert", async (req, res) => {
   }
 });
 
+const paletteCalibration = require("./palette-calibration");
+
+app.get("/palette/calibration", (req, res) => {
+  res.set("Cache-Control", "public, max-age=300");
+  return res.json({
+    ok: true,
+    model: "hsv-value-from-brightness-knob",
+    slider: {
+      min: 0, max: 1, step: 0.001,
+      valueFormula: "V = 1 - knobPosition",
+      confirmedAnchors: [
+        { position: 0, hex: "#FFFA4B" },
+        { position: 0.487, hex: "#838027" },
+        { position: 0.511, hex: "#00297D", note: "different selected hue" },
+        { position: 1, hex: "#000000" }
+      ]
+    },
+    samples: paletteCalibration.KNOWN_SAMPLES
+  });
+});
+
+app.get("/palette/preview", (req, res) => {
+  const match = String(req.query.hex || "").match(/^#?([0-9a-fA-F]{6})$/);
+  const position = Number(req.query.position);
+  if (!match || !Number.isFinite(position) || position < 0 || position > 1) {
+    return res.status(400).json({ ok: false, error: "Provide hex=RRGGBB and position from 0 to 1." });
+  }
+  const value = match[1];
+  const rgb = [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)];
+  return res.json({
+    ok: true, input: "#" + value.toUpperCase(), knob_position: position,
+    modeled_value: paletteCalibration.sliderToValue(position),
+    output_rgb: paletteCalibration.applyBrightnessSlider(rgb, position)
+  });
+});
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
