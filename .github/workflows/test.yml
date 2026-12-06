@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/color-engine]
+    branches: [main, feature/color-engine]
 
 jobs:
   unit-tests:
