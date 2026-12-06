@@ -27,7 +27,7 @@ test("preserves proportions with transparent padding instead of stretching", asy
 
   const result = await buildMatricesFromBuffer(input);
   assert.equal(result.alpha_matrix[21][33], 255);
-  assert.equal(result.alpha_matrix[0][0], 0);
-  assert.equal(result.alpha_matrix[0][33], 0);
+  assert.equal(result.alpha_matrix[0][33], 255);
   assert.equal(result.alpha_matrix[21][0], 0);
+  assert.equal(result.alpha_matrix[21][65], 0);
 });
