@@ -130,7 +130,7 @@ dialog::backdrop{background:#020617d9}.modal-head{display:flex;justify-content:s
       state.results.push(...items);
       render(items,append);
       status("تم عرض "+state.seen.size+" رسمة. اختر أي صورة لمعاينتها.");
-      $("moreBtn").disabled=false;
+      $("moreBtn").disabled=state.searchMode;
     }catch(err){status(err.message);if(!append)$("gallery").replaceChildren();}
     finally{state.loading=false;}
   }
