@@ -1,4 +1,3 @@
-
 const express = require("express");
 const sharp = require("sharp");
 
@@ -9,6 +8,8 @@ const COLS = 66;
 const ROWS = 42;
 const MAX_SIDE = 1024;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const NEKOS_API = "https://nekos.best/api/v2";
+const NEKOS_USER_AGENT = "PixelBoardAPI (https://github.com/RWKZ5/pixel-board-api)";
 
 class ApiError extends Error {
   constructor(message, statusCode = 500) {
@@ -56,7 +57,6 @@ async function processBackground(inputBuffer, mode) {
     if (index < 0 || index >= total || visited[index]) return;
 
     const offset = index * 4;
-
     if (!isWhiteBackground(data, offset)) return;
 
     visited[index] = 1;
@@ -75,7 +75,6 @@ async function processBackground(inputBuffer, mode) {
 
   while (head < tail) {
     const index = queue[head++];
-
     const x = index % width;
     const y = Math.floor(index / width);
     const offset = index * 4;
@@ -98,7 +97,6 @@ async function processBackground(inputBuffer, mode) {
   if (mode === "3") {
     for (let i = 0; i < total; i++) {
       const offset = i * 4;
-
       if (data[offset + 3] === 0) {
         data[offset] = 0;
         data[offset + 1] = 0;
@@ -109,20 +107,13 @@ async function processBackground(inputBuffer, mode) {
   }
 
   return sharp(data, {
-    raw: {
-      width,
-      height,
-      channels: 4
-    }
+    raw: { width, height, channels: 4 }
   }).png().toBuffer();
 }
 
 async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(
-    () => controller.abort(),
-    timeoutMs
-  );
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const response = await fetch(targetUrl, {
@@ -134,66 +125,87 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
       }
     });
 
-    const contentType =
-      response.headers.get("content-type") || "unknown";
+    const contentType = response.headers.get("content-type") || "unknown";
 
     if (!response.ok) {
       let body = "";
-
-      try {
-        body = (await response.text()).slice(0, 300);
-      } catch (_) {}
-
+      try { body = (await response.text()).slice(0, 300); } catch (_) {}
       throw new ApiError(
-        `Image source rejected request: HTTP ${response.status}. Content-Type: ${contentType}. Response: ${body}`,
+        \`Image source rejected request: HTTP \${response.status}. Content-Type: \${contentType}. Response: \${body}\`,
         502
       );
     }
 
     if (!contentType.toLowerCase().startsWith("image/")) {
       throw new ApiError(
-        `Source did not return an image. Content-Type: ${contentType}`,
+        \`Source did not return an image. Content-Type: \${contentType}\`,
         502
       );
     }
 
-    const declaredSize = Number(
-      response.headers.get("content-length") || 0
-    );
-
+    const declaredSize = Number(response.headers.get("content-length") || 0);
     if (declaredSize > MAX_IMAGE_BYTES) {
       throw new ApiError("Image is too large.", 413);
     }
 
     const buffer = Buffer.from(await response.arrayBuffer());
-
-    if (!buffer.length) {
-      throw new ApiError("Downloaded image is empty.", 502);
-    }
-
-    if (buffer.length > MAX_IMAGE_BYTES) {
-      throw new ApiError("Image is too large.", 413);
-    }
+    if (!buffer.length) throw new ApiError("Downloaded image is empty.", 502);
+    if (buffer.length > MAX_IMAGE_BYTES) throw new ApiError("Image is too large.", 413);
 
     return buffer;
-
   } catch (err) {
-    if (err.name === "AbortError") {
-      throw new ApiError("Image download timed out.", 504);
-    }
-
-    if (err instanceof ApiError) {
-      throw err;
-    }
-
-    throw new ApiError(
-      `Image download failed: ${err.message}`,
-      502
-    );
-
+    if (err.name === "AbortError") throw new ApiError("Image download timed out.", 504);
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(\`Image download failed: \${err.message}\`, 502);
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function fetchNekosJson(path, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(\`\${NEKOS_API}\${path}\`, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": NEKOS_USER_AGENT,
+        "Accept": "application/json"
+      }
+    });
+
+    if (!response.ok) {
+      throw new ApiError(\`NekosBest returned HTTP \${response.status}.\`, 502);
+    }
+
+    return await response.json();
+  } catch (err) {
+    if (err.name === "AbortError") throw new ApiError("Catalog request timed out.", 504);
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(\`Catalog request failed: \${err.message}\`, 502);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function normalizeCatalogResults(payload) {
+  const results = Array.isArray(payload && payload.results) ? payload.results : [];
+
+  return results
+    .filter(item =>
+      item &&
+      typeof item.url === "string" &&
+      item.url.startsWith("https://nekos.best/") &&
+      (!item.url.toLowerCase().endsWith(".gif"))
+    )
+    .map(item => ({
+      url: item.url,
+      artist_name: item.artist_name || null,
+      artist_href: item.artist_href || null,
+      source_url: item.source_url || null,
+      dimensions: item.dimensions || null
+    }));
 }
 
 async function buildMatricesFromBuffer(inputBuffer) {
@@ -203,21 +215,12 @@ async function buildMatricesFromBuffer(inputBuffer) {
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  if (
-    !data ||
-    info.width !== COLS ||
-    info.height !== ROWS ||
-    info.channels < 4
-  ) {
-    throw new ApiError(
-      "Failed to process image pixels.",
-      422
-    );
+  if (!data || info.width !== COLS || info.height !== ROWS || info.channels < 4) {
+    throw new ApiError("Failed to process image pixels.", 422);
   }
 
   const matrix = [];
   const alpha_matrix = [];
-
   let offset = 0;
 
   for (let r = 0; r < ROWS; r++) {
@@ -225,12 +228,7 @@ async function buildMatricesFromBuffer(inputBuffer) {
     const rowAlpha = [];
 
     for (let c = 0; c < COLS; c++) {
-      rowRgb.push([
-        data[offset],
-        data[offset + 1],
-        data[offset + 2]
-      ]);
-
+      rowRgb.push([data[offset], data[offset + 1], data[offset + 2]]);
       rowAlpha.push(data[offset + 3]);
       offset += info.channels;
     }
@@ -247,21 +245,113 @@ app.get("/", (req, res) => {
     ok: true,
     service: "pixel-board-api",
     width: COLS,
-    height: ROWS
+    height: ROWS,
+    catalog: true,
+    modes: [1, 2, 3]
   });
+});
+
+// Live image categories only. No asset files are downloaded or stored here.
+app.get("/catalog/categories", async (req, res) => {
+  try {
+    const payload = await fetchNekosJson("/endpoints");
+    const categories = Object.entries(payload || {})
+      .filter(([, details]) => details && String(details.format).toLowerCase() === "png")
+      .map(([name, details]) => ({ name, format: details.format }));
+
+    res.set("Cache-Control", "no-store");
+    return res.json({ ok: true, source: "nekos.best", categories });
+  } catch (err) {
+    return res.status(err.statusCode || 502).json({
+      ok: false,
+      error: err.message || "Unable to load catalog categories."
+    });
+  }
+});
+
+// Fetch one on-demand batch (1-20) from a selected image category.
+app.get("/catalog/:category", async (req, res) => {
+  const category = String(req.params.category || "").toLowerCase();
+
+  if (!/^[a-z0-9_-]{1,40}$/.test(category) || category === "search" || category === "categories") {
+    return res.status(400).json({ ok: false, error: "Invalid catalog category." });
+  }
+
+  const amount = Number(req.query.amount || 20);
+  if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
+    return res.status(400).json({ ok: false, error: "amount must be an integer from 1 to 20." });
+  }
+
+  try {
+    const endpoints = await fetchNekosJson("/endpoints");
+    const categoryInfo = endpoints && endpoints[category];
+
+    if (!categoryInfo || String(categoryInfo.format).toLowerCase() !== "png") {
+      return res.status(404).json({ ok: false, error: "Image category not found." });
+    }
+
+    const payload = await fetchNekosJson(
+      \`/\${encodeURIComponent(category)}?amount=\${amount}\`
+    );
+
+    res.set("Cache-Control", "no-store");
+    return res.json({
+      ok: true,
+      category,
+      count: normalizeCatalogResults(payload).length,
+      results: normalizeCatalogResults(payload)
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 502).json({
+      ok: false,
+      error: err.message || "Unable to load catalog images."
+    });
+  }
+});
+
+// Search only image assets (type=1); source/artist credits are preserved.
+app.get("/catalog/search", async (req, res) => {
+  const query = String(req.query.query || "").trim();
+  const category = String(req.query.category || "").trim().toLowerCase();
+  const amount = Number(req.query.amount || 20);
+
+  if (query.length < 2 || query.length > 80) {
+    return res.status(400).json({ ok: false, error: "query must contain 2 to 80 characters." });
+  }
+  if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
+    return res.status(400).json({ ok: false, error: "amount must be an integer from 1 to 20." });
+  }
+  if (category && !/^[a-z0-9_-]{1,40}$/.test(category)) {
+    return res.status(400).json({ ok: false, error: "Invalid category." });
+  }
+
+  try {
+    const params = new URLSearchParams({
+      query,
+      type: "1",
+      amount: String(amount)
+    });
+    if (category) params.set("category", category);
+
+    const payload = await fetchNekosJson(\`/search?\${params.toString()}\`);
+    const results = normalizeCatalogResults(payload);
+
+    res.set("Cache-Control", "no-store");
+    return res.json({ ok: true, query, category: category || null, count: results.length, results });
+  } catch (err) {
+    return res.status(err.statusCode || 502).json({
+      ok: false,
+      error: err.message || "Catalog search failed."
+    });
+  }
 });
 
 app.get("/convert", async (req, res) => {
   const imageUrl = req.query.url;
   let mode = req.query.mode;
 
-  if (!mode && req.query.no_bg === "1") {
-    mode = "2";
-  }
-
-  if (mode === undefined) {
-    mode = "1";
-  }
+  if (!mode && req.query.no_bg === "1") mode = "2";
+  if (mode === undefined) mode = "1";
 
   if (!["1", "2", "3"].includes(mode)) {
     return res.status(400).json({
@@ -271,61 +361,32 @@ app.get("/convert", async (req, res) => {
   }
 
   if (!imageUrl || typeof imageUrl !== "string") {
-    return res.status(400).json({
-      ok: false,
-      error: "Missing or invalid url parameter."
-    });
+    return res.status(400).json({ ok: false, error: "Missing or invalid url parameter." });
   }
 
   let parsedUrl;
-
   try {
     parsedUrl = new URL(imageUrl);
   } catch (_) {
-    return res.status(400).json({
-      ok: false,
-      error: "Invalid image URL."
-    });
+    return res.status(400).json({ ok: false, error: "Invalid image URL." });
   }
 
-  if (
-    parsedUrl.protocol !== "https:" &&
-    parsedUrl.protocol !== "http:"
-  ) {
-    return res.status(400).json({
-      ok: false,
-      error: "Only HTTP/HTTPS URLs are supported."
-    });
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    return res.status(400).json({ ok: false, error: "Only HTTP/HTTPS URLs are supported." });
   }
 
   try {
-    console.log("Starting conversion:", {
-      host: parsedUrl.hostname,
-      mode
-    });
+    console.log("Starting conversion:", { host: parsedUrl.hostname, mode });
 
-    let workingBuffer = await fetchBufferWithTimeout(
-      parsedUrl.toString()
-    );
-
-    console.log(
-      "Image downloaded:",
-      workingBuffer.length,
-      "bytes"
-    );
+    let workingBuffer = await fetchBufferWithTimeout(parsedUrl.toString());
+    console.log("Image downloaded:", workingBuffer.length, "bytes");
 
     if (mode === "2" || mode === "3") {
-      workingBuffer = await processBackground(
-        workingBuffer,
-        mode
-      );
-
+      workingBuffer = await processBackground(workingBuffer, mode);
       console.log("Background processing completed.");
     }
 
-    const { matrix, alpha_matrix } =
-      await buildMatricesFromBuffer(workingBuffer);
-
+    const { matrix, alpha_matrix } = await buildMatricesFromBuffer(workingBuffer);
     console.log("Conversion completed successfully.");
 
     return res.status(200).json({
@@ -339,7 +400,6 @@ app.get("/convert", async (req, res) => {
       matrix,
       alpha_matrix
     });
-
   } catch (err) {
     console.error("Conversion error:", err.message);
     console.error(err.stack);
@@ -352,5 +412,5 @@ app.get("/convert", async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+  console.log(\`Server running on port \${PORT}\`);
 });
