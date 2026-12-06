@@ -7,7 +7,7 @@ The catalog is fetched on demand from the NekosBest v2 API. The service does not
 - `GET /catalog/categories` — discovers current PNG image categories.
 - `GET /catalog/:category?amount=20` — fetches 1–20 images for one category.
 - `GET /catalog/search?query=...&category=neko&amount=20` — searches image metadata (`type=1`).
-- `GET /convert?url=...&mode=1|2|3` — converts a selected image to a 66×42 RGB/alpha matrix.
+- `GET /convert?url=...&mode=1|2|3` — converts a selected image to a 66×42 RGB/alpha/HSV matrix.
 
 The catalog endpoints return image URLs and attribution metadata; they do not return the image files. Convert only the image the player actually selects. Do not repeatedly poll or bulk-download assets.
 
@@ -18,7 +18,7 @@ The catalog endpoints return image URLs and attribution metadata; they do not re
 3. Request `/catalog/{category}?amount=20` when a category is selected.
 4. Show the returned images as a page/batch, retaining `artist_name`, `artist_href`, and `source_url`.
 5. A “Load more” action requests another batch; deduplicate by `url` in the client.
-6. When the player selects one image, call `/convert` once and use the returned matrix.
+6. When the player selects one image, call `/convert` once and use the returned matrices. The converter preserves the source aspect ratio with transparent padding instead of stretching it to fill the board. `matrix` contains RGB, `alpha_matrix` contains per-pixel opacity, and `hsv_matrix` contains normalized `[hue, saturation, value]` values (0–1) for mapping colors onto the board's hue wheel and brightness control. RGB/alpha fields remain available for older clients.
 
 ## Current conversion modes
 
