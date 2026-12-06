@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>Pixel Board — معرض الرسمات</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c2e;--panel2:#1b2740;--line:#2a3853;--text:#f4f7fb;--muted:#9eacc3;--accent:#7c9cff;--good:#5ed6a0}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#101a30 0,#0b1020 340px);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+header{padding:26px max(18px,calc((100vw - 1180px)/2)) 18px;border-bottom:1px solid #26334b}
+h1{margin:0 0 6px;font-size:clamp(24px,4vw,34px)}header p{margin:0;color:var(--muted)}
+main{max-width:1180px;margin:auto;padding:22px 18px 60px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);padding:14px;border:1px solid var(--line);border-radius:16px;margin-bottom:18px}
+input,select,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:11px 13px;background:#0e1729;color:var(--text)}
+input{flex:1;min-width:180px}select{min-width:150px}button{cursor:pointer;background:var(--panel2);font-weight:650}button.primary{background:#4568d9;border-color:#6f8cff}button:disabled{opacity:.45;cursor:not-allowed}
+.status{color:var(--muted);min-height:24px;margin:10px 2px 14px}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;transition:transform .15s,border-color .15s}.tile:hover{transform:translateY(-3px);border-color:var(--accent)}
+.tile img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;background:#0b1020}.tile span{display:block;padding:9px 10px;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actions{display:flex;justify-content:center;margin:22px 0}.empty{padding:35px;text-align:center;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
+dialog{width:min(900px,calc(100% - 24px));max-height:92vh;overflow:auto;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--text);padding:0}
+dialog::backdrop{background:#020617d9}.modal-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}.modal-body{padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,.7fr);gap:18px}
+.preview-img{width:100%;max-height:55vh;object-fit:contain;background:#080d18;border-radius:12px}.meta{color:var(--muted);font-size:14px;line-height:1.8;overflow-wrap:anywhere}.meta a{color:#a9bcff}.modal-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.pixel-wrap{padding:14px 18px 20px;border-top:1px solid var(--line)}canvas{display:block;width:min(100%,660px);height:auto;image-rendering:pixelated;background-color:#f4f4f4;background-image:linear-gradient(45deg,#d4d4d4 25%,transparent 25%),linear-gradient(-45deg,#d4d4d4 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#d4d4d4 75%),linear-gradient(-45deg,transparent 75%,#d4d4d4 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;border:1px solid var(--line);border-radius:8px}
+.small{font-size:12px;color:var(--muted)}.hidden{display:none!important}
+@media(max-width:680px){.modal-body{grid-template-columns:1fr}.preview-img{max-height:45vh}.gallery{grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:10px}}
+</style>
+</head>
+<body>
+<header><h1>معرض Pixel Board</h1><p>تصفّح الرسمات بالصور، افتح معاينة كبيرة، وحوّل الرسمة المختارة فقط إلى شبكة 66×42.</p></header>
+<main>
+  <section class="toolbar">
+    <select id="category" aria-label="التصنيف"><option value="">جاري تحميل التصنيفات…</option></select>
+    <input id="search" type="search" maxlength="80" placeholder="ابحث عن رسمة (اختياري)">
+    <button id="searchBtn">بحث</button>
+    <button id="browseBtn">عرض التصنيف</button>
+  </section>
+  <div id="status" class="status" role="status">جاري تجهيز المعرض…</div>
+  <section id="gallery" class="gallery" aria-label="الرسمات"></section>
+  <div class="actions"><button id="moreBtn" class="primary" disabled>تحميل دفعة أخرى</button></div>
+</main>
+<dialog id="viewer">
+  <div class="modal-head"><strong>معاينة الرسمة</strong><button id="closeBtn" aria-label="إغلاق">إغلاق ✕</button></div>
+  <div class="modal-body">
+    <div><img id="largeImage" class="preview-img" alt="معاينة الرسمة"></div>
+    <div><div id="credits" class="meta"></div>
+      <div class="modal-actions">
+        <select id="mode" aria-label="طريقة الخلفية"><option value="1">الأصلية</option><option value="2">إزالة الخلفية البيضاء</option><option value="3">خلفية سوداء</option></select>
+        <button id="convertBtn" class="primary">اختيار وتحويل</button>
+      </div>
+      <p class="small">لن يبدأ التحويل إلا بعد ضغطك على «اختيار وتحويل».</p>
+      <div id="convertStatus" class="status"></div>
+    </div>
+  </div>
+  <section id="pixelSection" class="pixel-wrap hidden">
+    <strong>معاينة الشبكة الناتجة — 66×42</strong>
+    <p class="small">هذه معاينة لألوان الصورة المحوّلة، وليست محاكاة نهائية لألوان عجلة Roblox.</p>
+    <canvas id="pixelCanvas" width="660" height="420"></canvas>
+  </section>
+</dialog>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SAFE_CATEGORIES = new Set(["neko","waifu","husbando","kitsune"]);
+  const state = { category:"", results:[], seen:new Set(), selected:null, loading:false, searchMode:false };
+  const status = message => $("status").textContent = message;
+  const convertStatus = message => $("convertStatus").textContent = message;
+
+  function safeLink(url,label){
+    if(!url) return document.createTextNode(label);
+    try{
+      const parsed = new URL(url);
+      if(parsed.protocol !== "https:") return document.createTextNode(label);
+      const a=document.createElement("a");a.href=parsed.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=label;return a;
+    }catch{return document.createTextNode(label);}
+  }
+
+  function render(items,append=false){
+    if(!append) $("gallery").replaceChildren();
+    const fragment=document.createDocumentFragment();
+    for(const item of items){
+      if(!item || !item.url || state.seen.has(item.url)) continue;
+      state.seen.add(item.url);
+      const card=document.createElement("article");card.className="tile";card.tabIndex=0;card.setAttribute("role","button");
+      const img=document.createElement("img");img.src=item.url;img.alt="رسمة";img.loading="lazy";img.decoding="async";
+      const label=document.createElement("span");label.textContent=item.artist_name ? "الفنان: "+item.artist_name : "رسمة";
+      card.append(img,label);
+      const open=()=>openViewer(item);
+      card.addEventListener("click",open);card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}});
+      fragment.append(card);
+    }
+    $("gallery").append(fragment);
+    if(!$("gallery").children.length) $("gallery").innerHTML='<div class="empty">ما لقينا صور في هالدفعة. جرّب دفعة ثانية أو تصنيفًا آخر.</div>';
+  }
+
+  async function getJson(path){
+    const response=await fetch(path,{headers:{Accept:"application/json"}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok || data.ok===false) throw new Error(data.error || "تعذّر الاتصال بالخدمة.");
+    return data;
+  }
+
+  async function loadCategories(){
+    try{
+      const data=await getJson("/catalog/categories");
+      const list=(data.categories||[]).filter(c=>SAFE_CATEGORIES.has(String(c.name).toLowerCase()));
+      const select=$("category");select.replaceChildren();
+      for(const item of list){const opt=document.createElement("option");opt.value=item.name;opt.textContent=item.name;select.append(opt);}
+      if(!list.length) throw new Error("ما فيه تصنيفات صور آمنة متاحة حاليًا.");
+      state.category=list[0].name;select.value=state.category;
+      await loadBatch(false);
+    }catch(err){status(err.message);$("gallery").innerHTML='<div class="empty">تعذّر تحميل المعرض الآن. حدّث الصفحة بعد قليل.</div>';}
+  }
+
+  async function loadBatch(append){
+    if(state.loading) return;
+    const category=$("category").value;
+    if(!category || !SAFE_CATEGORIES.has(category)) return;
+    state.loading=true;$("moreBtn").disabled=true;status("جاري تحميل الصور…");
+    try{
+      let data;
+      if(state.searchMode){
+        const query=$("search").value.trim();
+        data=await getJson("/catalog/search?"+new URLSearchParams({query,category,amount:"20"}));
+      }else{
+        data=await getJson("/catalog/"+encodeURIComponent(category)+"?amount=20");
+      }
+      const items=data.results||[];
+      if(!append){state.seen.clear();state.results=[];}
+      state.results.push(...items);
+      render(items,append);
+      status("تم عرض "+state.seen.size+" رسمة. اختر أي صورة لمعاينتها.");
+      $("moreBtn").disabled=false;
+    }catch(err){status(err.message);if(!append)$("gallery").replaceChildren();}
+    finally{state.loading=false;}
+  }
+
+  function openViewer(item){
+    state.selected=item;
+    $("largeImage").src=item.url;
+    $("pixelSection").classList.add("hidden");
+    convertStatus("");
+    const credits=$("credits");credits.replaceChildren();
+    const artist=document.createElement("div");artist.textContent="الفنان: "+(item.artist_name||"غير متوفر");credits.append(artist);
+    if(item.artist_href){const line=document.createElement("div");line.append("صفحة الفنان: ",safeLink(item.artist_href,"فتح المصدر"));credits.append(line);}
+    if(item.source_url){const line=document.createElement("div");line.append("المصدر: ",safeLink(item.source_url,"فتح المصدر الأصلي"));credits.append(line);}
+    $("viewer").showModal();
+  }
+
+  function drawPixels(data){
+    const canvas=$("pixelCanvas"),ctx=canvas.getContext("2d");
+    const image=ctx.createImageData(66,42);
+    for(let y=0;y<42;y++) for(let x=0;x<66;x++){
+      const i=(y*66+x)*4;
+      const rgb=data.matrix?.[y]?.[x]||[0,0,0];
+      const alpha=(data.alpha_matrix?.[y]?.[x]??255)/255;
+      image.data[i]=rgb[0];image.data[i+1]=rgb[1];image.data[i+2]=rgb[2];image.data[i+3]=Math.round(alpha*255);
+    }
+    const off=document.createElement("canvas");off.width=66;off.height=42;off.getContext("2d").putImageData(image,0,0);
+    ctx.clearRect(0,0,660,420);ctx.imageSmoothingEnabled=false;ctx.drawImage(off,0,0,660,420);
+    $("pixelSection").classList.remove("hidden");
+  }
+
+  $("browseBtn").addEventListener("click",()=>{state.searchMode=false;loadBatch(false);});
+  $("searchBtn").addEventListener("click",()=>{
+    const q=$("search").value.trim();
+    if(q.length<2){status("اكتب حرفين على الأقل للبحث، أو استخدم عرض التصنيف.");return;}
+    state.searchMode=true;loadBatch(false);
+  });
+  $("search").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchBtn").click();});
+  $("category").addEventListener("change",()=>{state.category=$("category").value;state.searchMode=false;loadBatch(false);});
+  $("moreBtn").addEventListener("click",()=>loadBatch(true));
+  $("closeBtn").addEventListener("click",()=>$("viewer").close());
+  $("convertBtn").addEventListener("click",async()=>{
+    if(!state.selected)return;
+    $("convertBtn").disabled=true;convertStatus("جاري تحويل الرسمة إلى 66×42…");
+    try{
+      const params=new URLSearchParams({url:state.selected.url,mode:$("mode").value});
+      const data=await getJson("/convert?"+params.toString());
+      drawPixels(data);
+      convertStatus("اكتمل التحويل. أبعاد الشبكة 66×42.");
+    }catch(err){convertStatus(err.message);}
+    finally{$("convertBtn").disabled=false;}
+  });
+  loadCategories();
+})();
+</script>
+</body>
+</html>
