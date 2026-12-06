@@ -131,14 +131,14 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
       let body = "";
       try { body = (await response.text()).slice(0, 300); } catch (_) {}
       throw new ApiError(
-        \`Image source rejected request: HTTP \${response.status}. Content-Type: \${contentType}. Response: \${body}\`,
+        `Image source rejected request: HTTP ${response.status}. Content-Type: ${contentType}. Response: ${body}`,
         502
       );
     }
 
     if (!contentType.toLowerCase().startsWith("image/")) {
       throw new ApiError(
-        \`Source did not return an image. Content-Type: \${contentType}\`,
+        `Source did not return an image. Content-Type: ${contentType}`,
         502
       );
     }
@@ -156,7 +156,7 @@ async function fetchBufferWithTimeout(targetUrl, timeoutMs = 20000) {
   } catch (err) {
     if (err.name === "AbortError") throw new ApiError("Image download timed out.", 504);
     if (err instanceof ApiError) throw err;
-    throw new ApiError(\`Image download failed: \${err.message}\`, 502);
+    throw new ApiError(`Image download failed: ${err.message}`, 502);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -167,7 +167,7 @@ async function fetchNekosJson(path, timeoutMs = 12000) {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(\`\${NEKOS_API}\${path}\`, {
+    const response = await fetch(`${NEKOS_API}${path}`, {
       signal: controller.signal,
       headers: {
         "User-Agent": NEKOS_USER_AGENT,
@@ -176,14 +176,14 @@ async function fetchNekosJson(path, timeoutMs = 12000) {
     });
 
     if (!response.ok) {
-      throw new ApiError(\`NekosBest returned HTTP \${response.status}.\`, 502);
+      throw new ApiError(`NekosBest returned HTTP ${response.status}.`, 502);
     }
 
     return await response.json();
   } catch (err) {
     if (err.name === "AbortError") throw new ApiError("Catalog request timed out.", 504);
     if (err instanceof ApiError) throw err;
-    throw new ApiError(\`Catalog request failed: \${err.message}\`, 502);
+    throw new ApiError(`Catalog request failed: ${err.message}`, 502);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -269,46 +269,6 @@ app.get("/catalog/categories", async (req, res) => {
   }
 });
 
-// Fetch one on-demand batch (1-20) from a selected image category.
-app.get("/catalog/:category", async (req, res) => {
-  const category = String(req.params.category || "").toLowerCase();
-
-  if (!/^[a-z0-9_-]{1,40}$/.test(category) || category === "search" || category === "categories") {
-    return res.status(400).json({ ok: false, error: "Invalid catalog category." });
-  }
-
-  const amount = Number(req.query.amount || 20);
-  if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
-    return res.status(400).json({ ok: false, error: "amount must be an integer from 1 to 20." });
-  }
-
-  try {
-    const endpoints = await fetchNekosJson("/endpoints");
-    const categoryInfo = endpoints && endpoints[category];
-
-    if (!categoryInfo || String(categoryInfo.format).toLowerCase() !== "png") {
-      return res.status(404).json({ ok: false, error: "Image category not found." });
-    }
-
-    const payload = await fetchNekosJson(
-      \`/\${encodeURIComponent(category)}?amount=\${amount}\`
-    );
-
-    res.set("Cache-Control", "no-store");
-    return res.json({
-      ok: true,
-      category,
-      count: normalizeCatalogResults(payload).length,
-      results: normalizeCatalogResults(payload)
-    });
-  } catch (err) {
-    return res.status(err.statusCode || 502).json({
-      ok: false,
-      error: err.message || "Unable to load catalog images."
-    });
-  }
-});
-
 // Search only image assets (type=1); source/artist credits are preserved.
 app.get("/catalog/search", async (req, res) => {
   const query = String(req.query.query || "").trim();
@@ -333,7 +293,7 @@ app.get("/catalog/search", async (req, res) => {
     });
     if (category) params.set("category", category);
 
-    const payload = await fetchNekosJson(\`/search?\${params.toString()}\`);
+    const payload = await fetchNekosJson(`/search?${params.toString()}`);
     const results = normalizeCatalogResults(payload);
 
     res.set("Cache-Control", "no-store");
@@ -342,6 +302,46 @@ app.get("/catalog/search", async (req, res) => {
     return res.status(err.statusCode || 502).json({
       ok: false,
       error: err.message || "Catalog search failed."
+    });
+  }
+});
+
+// Fetch one on-demand batch (1-20) from a selected image category.
+app.get("/catalog/:category", async (req, res) => {
+  const category = String(req.params.category || "").toLowerCase();
+
+  if (!/^[a-z0-9_-]{1,40}$/.test(category) || category === "search" || category === "categories") {
+    return res.status(400).json({ ok: false, error: "Invalid catalog category." });
+  }
+
+  const amount = Number(req.query.amount || 20);
+  if (!Number.isInteger(amount) || amount < 1 || amount > 20) {
+    return res.status(400).json({ ok: false, error: "amount must be an integer from 1 to 20." });
+  }
+
+  try {
+    const endpoints = await fetchNekosJson("/endpoints");
+    const categoryInfo = endpoints && endpoints[category];
+
+    if (!categoryInfo || String(categoryInfo.format).toLowerCase() !== "png") {
+      return res.status(404).json({ ok: false, error: "Image category not found." });
+    }
+
+    const payload = await fetchNekosJson(
+      `/${encodeURIComponent(category)}?amount=${amount}`
+    );
+
+    res.set("Cache-Control", "no-store");
+    return res.json({
+      ok: true,
+      category,
+      count: normalizeCatalogResults(payload).length,
+      results: normalizeCatalogResults(payload)
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 502).json({
+      ok: false,
+      error: err.message || "Unable to load catalog images."
     });
   }
 });
@@ -412,5 +412,5 @@ app.get("/convert", async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(\`Server running on port \${PORT}\`);
+  console.log(`Server running on port ${PORT}`);
 });
