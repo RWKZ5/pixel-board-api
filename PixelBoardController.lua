@@ -1577,6 +1577,37 @@ local function clearRemoteCatalogItems()
 	end
 end
 
+local function buildRemoteMiniPreview(parent, grid)
+	local previewBox = Instance.new("Frame")
+	previewBox.Name = "Thumbnail"
+	previewBox.Size = UDim2.new(0, 66, 0, 54)
+	previewBox.Position = UDim2.new(1, -74, 0.5, -27)
+	previewBox.BackgroundColor3 = Color3.fromRGB(17, 19, 25)
+	previewBox.BorderSizePixel = 0
+	previewBox.Parent = parent
+	Instance.new("UICorner", previewBox).CornerRadius = UDim.new(0, 5)
+
+	local sampleRows, sampleCols = 9, 14
+	local cellW, cellH = 4, 4
+	local startX = math.floor((66 - sampleCols * cellW) / 2)
+	local startY = math.floor((54 - sampleRows * cellH) / 2)
+	for pr = 1, sampleRows do
+		for pc = 1, sampleCols do
+			local sourceR = math.clamp(math.floor((pr - 0.5) * ROWS / sampleRows) + 1, 1, ROWS)
+			local sourceC = math.clamp(math.floor((pc - 0.5) * COLS / sampleCols) + 1, 1, COLS)
+			local color = grid[sourceR] and grid[sourceR][sourceC]
+			if color then
+				local pixel = Instance.new("Frame")
+				pixel.Size = UDim2.new(0, cellW, 0, cellH)
+				pixel.Position = UDim2.new(0, startX + (pc - 1) * cellW, 0, startY + (pr - 1) * cellH)
+				pixel.BackgroundColor3 = color
+				pixel.BorderSizePixel = 0
+				pixel.Parent = previewBox
+			end
+		end
+	end
+end
+
 local function addRemoteCatalogItem(item, index)
 	if type(item) ~= "table" or type(item.url) ~= "string" then return false end
 	if remoteCatalogSeenUrls[item.url] then return false end
@@ -1584,7 +1615,7 @@ local function addRemoteCatalogItem(item, index)
 
 	local itemButton = Instance.new("TextButton")
 	itemButton.Name = "RemoteCatalog_" .. tostring(index)
-	itemButton.Size = UDim2.new(1, 0, 0, 48)
+	itemButton.Size = UDim2.new(1, 0, 0, 64)
 	itemButton.BackgroundColor3 = Color3.fromRGB(34, 38, 49)
 	itemButton.Text = ""
 	itemButton.LayoutOrder = 10000 + index
@@ -1592,17 +1623,35 @@ local function addRemoteCatalogItem(item, index)
 	itemButton.Parent = scrollList
 	Instance.new("UICorner", itemButton).CornerRadius = UDim.new(0, 7)
 
+	local credit = item.artist_name and (" | " .. tostring(item.artist_name)) or ""
 	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, -12, 1, 0)
+	label.Size = UDim2.new(1, -94, 1, 0)
 	label.Position = UDim2.new(0, 8, 0, 0)
 	label.BackgroundTransparency = 1
 	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextWrapped = true
 	label.TextColor3 = Color3.fromRGB(235, 240, 248)
 	label.Font = Enum.Font.GothamSemibold
 	label.TextSize = 10
-	local credit = item.artist_name and (" | " .. tostring(item.artist_name)) or ""
-	label.Text = "رسمة " .. tostring(index) .. credit
+	label.Text = "رسمة " .. tostring(index) .. credit .. "\nجاري تجهيز المعاينة..."
 	label.Parent = itemButton
+
+	local previewState = "loading"
+	local previewGrid = nil
+	task.spawn(function()
+		local grid, previewErr = fetchImageMatrixFromApi(apiBox.Text, item.url, 4)
+		if not itemButton.Parent then return end
+		if grid then
+			previewGrid = grid
+			previewState = "ready"
+			label.Text = "رسمة " .. tostring(index) .. credit
+			buildRemoteMiniPreview(itemButton, grid)
+		else
+			previewState = "failed"
+			label.Text = "رسمة " .. tostring(index) .. credit .. "\nتعذرت المعاينة؛ اضغط للمحاولة"
+		end
+	end)
 
 	itemButton.MouseButton1Click:Connect(function()
 		if catalogBusy then return end
@@ -1613,9 +1662,14 @@ local function addRemoteCatalogItem(item, index)
 		pickerFrame.Visible = false
 		setStatus("جاري تجهيز الرسمة من المكتبة...", false)
 		task.spawn(function()
-			local grid, err = fetchImageMatrixFromApi(apiBox.Text, item.url, currentStyleMode)
+			local grid, err
+			if previewState == "ready" and currentStyleMode == 4 then
+				grid = previewGrid
+			else
+				grid, err = fetchImageMatrixFromApi(apiBox.Text, item.url, currentStyleMode)
+			end
 			if not grid then
-				setStatus(err, true)
+				setStatus(err or "تعذر تحميل الرسمة.", true)
 				return
 			end
 			local source = "المكتبة" .. credit
